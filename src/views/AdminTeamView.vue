@@ -44,7 +44,144 @@
 
     </section>
 
+    
+    <section class="actions-section">
+      <button
+        type="button"
+        class="primary-action secondary-action"
+        @click="showAddSite = !showAddSite"
+      >
+        <span class="action-plus">+</span>
+        Ajouter un site
+      </button>
+    </section>
+
+    <section v-if="showAddSite" class="form-card">
+      <div class="form-header">
+        <div>
+          <p class="small-eyebrow">Nouveau site</p>
+          <h2>Ajouter un site</h2>
+        </div>
+
+        <button
+          type="button"
+          class="close-button"
+          :disabled="addingSite"
+          @click="closeAddSite"
+        >
+          ×
+        </button>
+      </div>
+
+      <div class="field">
+        <label>Nom du site</label>
+        <input
+          v-model="newSiteName"
+          type="text"
+          placeholder="Ex : McDonald's"
+        />
+      </div>
+
+      <div class="field">
+        <label>Type de prestation</label>
+        <select v-model="newSiteService">
+          <option value="cleaning">Ménage</option>
+          <option value="security">Sécurité</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Tarif par vacation (€)</label>
+        <input
+          v-model="newSiteRate"
+          type="number"
+          min="0"
+          step="0.01"
+          placeholder="50"
+        />
+      </div>
+
+      <div class="field">
+        <label>Jours de travail</label>
+
+        <div class="days-selector">
+          <button
+            v-for="day in siteDays"
+            :key="day.value"
+            type="button"
+            class="day-button"
+            :class="{
+              selected: newSiteDays.includes(day.value)
+            }"
+            @click="toggleSiteDay(day.value)"
+          >
+            {{ day.label }}
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Nombre de vacations par jour</label>
+        <select v-model.number="newSiteVacationCount">
+          <option :value="1">1 vacation</option>
+          <option :value="2">2 vacations</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Horaire de la première vacation</label>
+        <input
+          v-model="newSiteFirstTime"
+          type="time"
+        />
+      </div>
+
+      <div
+        v-if="newSiteVacationCount === 2"
+        class="field"
+      >
+        <label>Horaire de la deuxième vacation</label>
+        <input
+          v-model="newSiteSecondTime"
+          type="time"
+        />
+      </div>
+
+      <div class="field">
+        <label>Heure limite de pointage (optionnel)</label>
+        <input
+          v-model="newSiteClosingTime"
+          type="time"
+        />
+      </div>
+
+      <p v-if="addSiteError" class="error-message">
+        {{ addSiteError }}
+      </p>
+
+      <div class="form-actions">
+        <button
+          type="button"
+          class="cancel-button"
+          :disabled="addingSite"
+          @click="closeAddSite"
+        >
+          Annuler
+        </button>
+
+        <button
+          type="button"
+          class="save-button"
+          :disabled="addingSite"
+          @click="addSite"
+        >
+          {{ addingSite ? 'Création...' : 'Créer le site' }}
+        </button>
+      </div>
+    </section>
+
     <!-- FORMULAIRE AJOUT -->
+    
 
     <section
 
@@ -907,6 +1044,12 @@ type Post = {
   base_rate: number
 
   active: boolean
+  dynamic_config?: boolean
+  working_days?: number[] | null
+  vacation_count?: number | null
+  first_vacation_time?: string | null
+  second_vacation_time?: string | null
+  closing_time?: string | null
 
 }
 
@@ -999,10 +1142,36 @@ const filteredEmployees = computed(() => {
 ========================= */
 
 const isPortSaintLouisPost = (post: Post) =>
+  !post.dynamic_config &&
   post.service_type === 'cleaning' &&
   post.site_name === 'Port-Saint-Louis'
 
 const postScheduleLabel = (post: Post) => {
+  if (post.dynamic_config) {
+    const labels = [
+      'Dim', 'Lun', 'Mar', 'Mer',
+      'Jeu', 'Ven', 'Sam'
+    ]
+
+    const days = (post.working_days ?? [])
+      .map(day => labels[day])
+      .join(', ')
+
+    const times = [
+      post.first_vacation_time,
+      post.second_vacation_time
+    ]
+      .filter(Boolean)
+      .map(time => time!.slice(0, 5))
+      .join(' / ')
+
+    return [
+      days,
+      `${post.vacation_count ?? 1} vacation(s)`,
+      times
+    ].filter(Boolean).join(' · ')
+  }
+
   if (isPortSaintLouisPost(post)) return '1 vacation le mercredi · 45 €'
   if (post.service_type === 'security') return 'Midi 11h45 • Soir 18h45'
   if (post.service_type === 'on_call') return '40 € / jour • automatique'
@@ -1075,7 +1244,13 @@ const loadPosts = async () => {
 
       base_rate,
 
-      active
+      active,
+      dynamic_config,
+      working_days,
+      vacation_count,
+      first_vacation_time,
+      second_vacation_time,
+      closing_time
 
     `)
 
@@ -2053,7 +2228,168 @@ onMounted(async () => {
 
 })
 
+
+/* =========================
+   AJOUT D'UN SITE
+========================= */
+
+const showAddSite = ref(false)
+const addingSite = ref(false)
+const addSiteError = ref('')
+
+const newSiteName = ref('')
+const newSiteService = ref<'cleaning' | 'security'>('cleaning')
+const newSiteRate = ref<string | number>('')
+const newSiteDays = ref<number[]>([1, 2, 3, 4, 5])
+const newSiteVacationCount = ref(1)
+const newSiteFirstTime = ref('')
+const newSiteSecondTime = ref('')
+const newSiteClosingTime = ref('')
+
+const siteDays = [
+  { label: 'Lun', value: 1 },
+  { label: 'Mar', value: 2 },
+  { label: 'Mer', value: 3 },
+  { label: 'Jeu', value: 4 },
+  { label: 'Ven', value: 5 },
+  { label: 'Sam', value: 6 },
+  { label: 'Dim', value: 0 },
+]
+
+const toggleSiteDay = (day: number) => {
+  if (newSiteDays.value.includes(day)) {
+    newSiteDays.value = newSiteDays.value.filter(
+      value => value !== day
+    )
+  } else {
+    newSiteDays.value.push(day)
+  }
+}
+
+const closeAddSite = () => {
+  showAddSite.value = false
+  newSiteName.value = ''
+  newSiteService.value = 'cleaning'
+  newSiteRate.value = ''
+  newSiteDays.value = [1, 2, 3, 4, 5]
+  newSiteVacationCount.value = 1
+  newSiteFirstTime.value = ''
+  newSiteSecondTime.value = ''
+  newSiteClosingTime.value = ''
+  addSiteError.value = ''
+}
+
+const addSite = async () => {
+  if (addingSite.value) return
+
+  addSiteError.value = ''
+
+  const name = newSiteName.value.trim()
+  const rate = Number(newSiteRate.value)
+
+  if (!name) {
+    addSiteError.value = 'Le nom du site est obligatoire.'
+    return
+  }
+
+  if (
+    newSiteRate.value === '' ||
+    !Number.isFinite(rate) ||
+    rate <= 0
+  ) {
+    addSiteError.value = 'Veuillez saisir un tarif valide.'
+    return
+  }
+
+  if (newSiteDays.value.length === 0) {
+    addSiteError.value = 'Sélectionnez au moins un jour.'
+    return
+  }
+
+  if (!newSiteFirstTime.value) {
+    addSiteError.value = 'Renseignez le premier horaire.'
+    return
+  }
+
+  if (
+    newSiteVacationCount.value === 2 &&
+    (
+      !newSiteSecondTime.value ||
+      newSiteSecondTime.value <= newSiteFirstTime.value
+    )
+  ) {
+    addSiteError.value =
+      'Le deuxième horaire doit être après le premier.'
+    return
+  }
+
+  const lastTime = newSiteVacationCount.value === 2
+    ? newSiteSecondTime.value
+    : newSiteFirstTime.value
+
+  if (
+    newSiteClosingTime.value &&
+    newSiteClosingTime.value <= lastTime
+  ) {
+    addSiteError.value =
+      'La fermeture doit être après la dernière vacation.'
+    return
+  }
+
+  const exists = posts.value.some(post =>
+    post.site_name.trim().toLowerCase() === name.toLowerCase() &&
+    post.service_type === newSiteService.value
+  )
+
+  if (exists) {
+    addSiteError.value = 'Ce site existe déjà.'
+    return
+  }
+
+  addingSite.value = true
+
+  try {
+    const { error } = await supabase
+      .from('posts')
+      .insert({
+        site_name: name,
+        service_type: newSiteService.value,
+        base_rate: rate,
+        active: true,
+        dynamic_config: true,
+        working_days: [...newSiteDays.value].sort(
+          (a, b) => a - b
+        ),
+        vacation_count: newSiteVacationCount.value,
+        first_vacation_time: newSiteFirstTime.value,
+        second_vacation_time:
+          newSiteVacationCount.value === 2
+            ? newSiteSecondTime.value
+            : null,
+        closing_time: newSiteClosingTime.value || null,
+      })
+
+    if (error) {
+      console.error(error)
+      addSiteError.value =
+        'Impossible de créer le site : ' + error.message
+      return
+    }
+
+    await loadPosts()
+    await loadEmployees()
+
+    closeAddSite()
+  } catch (error) {
+    console.error(error)
+    addSiteError.value = 'Une erreur est survenue.'
+  } finally {
+    addingSite.value = false
+  }
+}
+
 </script>
+
 
 <style scoped>
 
@@ -3099,6 +3435,55 @@ onMounted(async () => {
 
   }
 
+}
+
+
+.secondary-action {
+  background: white;
+  color: #17372f;
+  border: 1px solid #17372f;
+}
+
+.field select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid #e3d9d3;
+  border-radius: 14px;
+  outline: none;
+  background: #fbf8f6;
+  color: #17372f;
+  font: inherit;
+  font-size: 13px;
+}
+
+.field select:focus {
+  border-color: #9bafa7;
+}
+
+.days-selector {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.day-button {
+  min-height: 40px;
+  padding: 4px;
+  border: 1px solid #e3d9d3;
+  border-radius: 11px;
+  background: #fbf8f6;
+  color: #746d69;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.day-button.selected {
+  background: #17372f;
+  border-color: #17372f;
+  color: white;
 }
 
 </style>

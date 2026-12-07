@@ -216,11 +216,124 @@
 
             </div>
 
-            <!-- SÉCURITÉ -->
+            <!-- NOUVEAUX SITES DYNAMIQUES -->
 
             <div
+              v-if="assignment.post.dynamic_config"
+              class="shift-list"
+            >
+              <article
+                v-if="!dynamicWorkingToday(assignment)"
+                class="shift-card"
+              >
+                <div class="shift-info">
+                  <span>Planning</span>
+                  <strong>Pas de vacation aujourd’hui</strong>
+                  <small>
+                    {{ dynamicDaysLabel(assignment) }}
+                  </small>
+                </div>
+              </article>
 
-              v-if="
+              <template v-else>
+                <article
+                  v-for="vacation in dynamicVacations(assignment)"
+                  :key="vacation.type"
+                  class="shift-card"
+                  :class="{
+                    completed: hasPunched(
+                      assignment.post.id,
+                      vacation.type
+                    )
+                  }"
+                >
+                  <div class="shift-left">
+                    <div class="shift-icon">
+                      {{
+                        assignment.post.service_type === 'cleaning'
+                          ? '✨'
+                          : vacation.type === 'soir'
+                            ? '🌙'
+                            : '☀️'
+                      }}
+                    </div>
+
+                    <div class="shift-info">
+                      <span>{{ vacation.label }}</span>
+
+                      <strong>
+                        {{ dynamicTimeLabel(vacation.time) }}
+                      </strong>
+
+                      <small>
+                        {{
+                          formatMoney(
+                            getPunch(
+                              assignment.post.id,
+                              vacation.type
+                            )?.applied_rate
+                            ?? effectiveRate(assignment)
+                          )
+                        }}
+                        par vacation
+                      </small>
+                    </div>
+                  </div>
+
+                  <div
+                    v-if="getPunch(
+                      assignment.post.id,
+                      vacation.type
+                    )"
+                    class="punched-state"
+                  >
+                    <span>✓ Pointé</span>
+
+                    <strong>
+                      {{
+                        punchTime(
+                          getPunch(
+                            assignment.post.id,
+                            vacation.type
+                          )!
+                        )
+                      }}
+                    </strong>
+                  </div>
+
+                  <button
+                    v-else
+                    type="button"
+                    class="punch-button"
+                    :disabled="
+                      !dynamicPunchOpen(
+                        assignment,
+                        vacation.type
+                      ) || punchingKey !== null
+                    "
+                    @click="punch(
+                      assignment,
+                      vacation.type
+                    )"
+                  >
+                    {{
+                      punchingKey ===
+                        `${assignment.post.id}-${vacation.type}`
+                        ? 'Pointage...'
+                        : dynamicPunchLabel(
+                            assignment,
+                            vacation.type
+                          )
+                    }}
+                  </button>
+                </article>
+              </template>
+            </div>
+
+            <!-- SÉCURITÉ EXISTANTE -->
+
+            <div
+              v-else-if="
 
                 assignment.post.service_type ===
 
@@ -761,6 +874,7 @@ import {
   computed,
 
   onMounted,
+  onUnmounted,
 
   ref,
 
@@ -809,6 +923,12 @@ interface Post {
   base_rate: number
 
   active: boolean
+  dynamic_config: boolean
+  working_days: number[] | null
+  vacation_count: number | null
+  first_vacation_time: string | null
+  second_vacation_time: string | null
+  closing_time: string | null
 
 }
 
@@ -1083,6 +1203,7 @@ const effectiveRate = (
 }
 
 const isPortSaintLouis = (assignment: Assignment) =>
+  !assignment.post.dynamic_config &&
   assignment.post.site_name === 'Port-Saint-Louis'
 
 const portSaintLouisSchedule = computed(() => {
@@ -1352,6 +1473,212 @@ const isCleaningPunchOpen = (
 
   return currentMinutes < 16 * 60
 
+}
+
+/* =========================
+   VACATIONS DYNAMIQUES
+========================= */
+
+interface DynamicVacation {
+  type: VacationType
+  label: string
+  time: string | null
+}
+
+const dynamicClock = ref(new Date())
+
+let dynamicClockTimer:
+  ReturnType<typeof setInterval> | undefined
+
+const dynamicWeekday = () => {
+  const weekday = new Intl.DateTimeFormat(
+    'en-US',
+    {
+      weekday: 'short',
+      timeZone: 'Europe/Paris',
+    }
+  ).format(dynamicClock.value)
+
+  return [
+    'Sun', 'Mon', 'Tue', 'Wed',
+    'Thu', 'Fri', 'Sat'
+  ].indexOf(weekday)
+}
+
+const dynamicWorkingToday = (
+  assignment: Assignment
+) => {
+  return (
+    assignment.post.working_days ?? []
+  ).includes(dynamicWeekday())
+}
+
+const dynamicDaysLabel = (
+  assignment: Assignment
+) => {
+  const labels = [
+    'Dimanche',
+    'Lundi',
+    'Mardi',
+    'Mercredi',
+    'Jeudi',
+    'Vendredi',
+    'Samedi',
+  ]
+
+  return (assignment.post.working_days ?? [])
+    .map(day => labels[day])
+    .filter(Boolean)
+    .join(', ')
+}
+
+const dynamicVacations = (
+  assignment: Assignment
+): DynamicVacation[] => {
+  const post = assignment.post
+
+  if (post.vacation_count === 2) {
+    return [
+      {
+        type: 'midi',
+        label: 'Vacation 1',
+        time: post.first_vacation_time,
+      },
+      {
+        type: 'soir',
+        label: 'Vacation 2',
+        time: post.second_vacation_time,
+      },
+    ]
+  }
+
+  return [
+    {
+      type: 'jour',
+      label: 'Vacation',
+      time: post.first_vacation_time,
+    },
+  ]
+}
+
+const dynamicTimeLabel = (
+  time: string | null
+) => {
+  return time
+    ? time.slice(0, 5).replace(':', 'h')
+    : 'Horaire non configuré'
+}
+
+const dynamicMinutes = (time: string) => {
+  const [hours, minutes] =
+    time.split(':').map(Number)
+
+  return hours * 60 + minutes
+}
+
+const dynamicCurrentMinutes = () => {
+  const time = new Intl.DateTimeFormat(
+    'fr-FR',
+    {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'Europe/Paris',
+    }
+  ).format(dynamicClock.value)
+
+  return dynamicMinutes(time)
+}
+
+const dynamicOpeningMinutes = (
+  assignment: Assignment,
+  type: VacationType
+) => {
+  const vacation = dynamicVacations(assignment)
+    .find(item => item.type === type)
+
+  if (!vacation?.time) return null
+
+  return Math.max(
+    0,
+    dynamicMinutes(vacation.time) - 15
+  )
+}
+
+const dynamicPunchOpen = (
+  assignment: Assignment,
+  type: VacationType
+) => {
+  if (!dynamicWorkingToday(assignment)) {
+    return false
+  }
+
+  const opening = dynamicOpeningMinutes(
+    assignment,
+    type
+  )
+
+  if (opening === null) return false
+
+  const current = dynamicCurrentMinutes()
+
+  if (current < opening) return false
+
+  const closing = assignment.post.closing_time
+
+  if (
+    closing &&
+    current >= dynamicMinutes(closing)
+  ) {
+    return false
+  }
+
+  return !hasPunched(
+    assignment.post.id,
+    type
+  )
+}
+
+const dynamicPunchLabel = (
+  assignment: Assignment,
+  type: VacationType
+) => {
+  if (!dynamicWorkingToday(assignment)) {
+    return 'Indisponible'
+  }
+
+  const closing = assignment.post.closing_time
+
+  if (
+    closing &&
+    dynamicCurrentMinutes() >=
+      dynamicMinutes(closing)
+  ) {
+    return 'Pointage fermé'
+  }
+
+  const opening = dynamicOpeningMinutes(
+    assignment,
+    type
+  )
+
+  if (opening === null) {
+    return 'Horaire indisponible'
+  }
+
+  if (dynamicCurrentMinutes() < opening) {
+    const hours = String(
+      Math.floor(opening / 60)
+    ).padStart(2, '0')
+
+    const minutes = String(
+      opening % 60
+    ).padStart(2, '0')
+
+    return `Disponible à ${hours}h${minutes}`
+  }
+
+  return 'Pointer'
 }
 
 const punchTime = (
@@ -1773,9 +2100,13 @@ const loadData = async () => {
       site_name,
 
       base_rate,
-
-      active
-
+      active,
+      dynamic_config,
+      working_days,
+      vacation_count,
+      first_vacation_time,
+      second_vacation_time,
+      closing_time
     `)
 
     .in(
@@ -1904,6 +2235,32 @@ const punch = async (
 
   successMessage.value = ''
 
+  if (assignment.post.dynamic_config) {
+    dynamicClock.value = new Date()
+
+    if (punchingKey.value !== null) return
+
+    if (hasPunched(
+      assignment.post.id,
+      vacationType
+    )) {
+      errorMessage.value =
+        'Cette vacation a déjà été pointée.'
+      return
+    }
+
+    if (!dynamicPunchOpen(
+      assignment,
+      vacationType
+    )) {
+      errorMessage.value = dynamicPunchLabel(
+        assignment,
+        vacationType
+      )
+      return
+    }
+  }
+
   const key =
 
     `${assignment.post.id}-${vacationType}`
@@ -1945,6 +2302,7 @@ const punch = async (
   }
 
   if (
+  !assignment.post.dynamic_config &&
   assignment.post.site_name === 'Sausset-les-Pins' &&
   hasPunched(assignment.post.id, 'jour')
 ) {
@@ -1996,12 +2354,11 @@ const punch = async (
     ) {
 
       errorMessage.value =
-
-        vacationType === 'midi'
-
-          ? 'Le pointage Midi ouvre à 11h30.'
-
-          : 'Le pointage Soir ouvre à 18h30.'
+        assignment.post.dynamic_config
+          ? dynamicPunchLabel(assignment, vacationType)
+          : vacationType === 'midi'
+            ? 'Le pointage Midi ouvre à 11h30.'
+            : 'Le pointage Soir ouvre à 18h30.'
 
     } else if (
 
@@ -2087,7 +2444,17 @@ const punch = async (
 
 \\\\\========================= */
 
+onUnmounted(() => {
+  if (dynamicClockTimer !== undefined) {
+    clearInterval(dynamicClockTimer)
+  }
+})
+
 onMounted(async () => {
+  dynamicClockTimer = setInterval(() => {
+    dynamicClock.value = new Date()
+  }, 1000)
+
 
   await loadData()
 

@@ -310,6 +310,57 @@
         </div>
 
 
+        <!-- NOUVEAUX SITES DYNAMIQUES -->
+
+        <div
+          v-if="selectedNewPost?.dynamic_config"
+          class="form-field"
+        >
+          <label>Vacation</label>
+
+          <div class="vacation-selector">
+            <button
+              v-for="vacation in dynamicAdminVacations"
+              :key="vacation.type"
+              type="button"
+              class="vacation-choice"
+              :class="{
+                active: newVacationType === vacation.type
+              }"
+              @click="newVacationType = vacation.type"
+            >
+              <span class="choice-icon">
+                {{
+                  selectedNewPost.service_type === 'cleaning'
+                    ? '✨'
+                    : vacation.type === 'soir'
+                      ? '🌙'
+                      : '☀️'
+                }}
+              </span>
+
+              <span>
+                <strong>{{ vacation.label }}</strong>
+
+                <small>
+                  {{
+                    vacation.time
+                      ? vacation.time.slice(0, 5).replace(':', 'h')
+                      : 'Horaire non configuré'
+                  }}
+                </small>
+              </span>
+            </button>
+          </div>
+
+          <p
+            v-if="newWorkDate && !dynamicAdminWorkingDay"
+            class="field-help error-text"
+          >
+            Aucune vacation prévue pour cette date.
+          </p>
+        </div>
+
         <!-- SÉCURITÉ -->
 
 
@@ -322,6 +373,7 @@
             selectedNewPost &&
 
 
+            !selectedNewPost.dynamic_config &&
             selectedNewPost.service_type === 'security'
 
 
@@ -430,6 +482,7 @@
             selectedNewPost &&
 
 
+            !selectedNewPost.dynamic_config &&
             selectedNewPost.service_type === 'cleaning'
 
 
@@ -2235,6 +2288,13 @@ interface Post {
 
 
   base_rate: number
+  active: boolean
+  dynamic_config: boolean
+  working_days: number[] | null
+  vacation_count: number | null
+  first_vacation_time: string | null
+  second_vacation_time: string | null
+  closing_time: string | null
 
 
 }
@@ -2612,7 +2672,9 @@ const availableAssignments =
           newEmployeeId.value &&
 
 
-        assignment.active
+        assignment.active &&
+        (!assignment.post.dynamic_config ||
+          assignment.post.active)
 
 
     )
@@ -2666,7 +2728,9 @@ const selectedAssignment =
             newPostId.value &&
 
 
-          assignment.active
+          assignment.active &&
+        (!assignment.post.dynamic_config ||
+          assignment.post.active)
 
 
       ) ?? null
@@ -2689,6 +2753,60 @@ const selectedNewPost =
 
   })
 
+
+/* VACATIONS DYNAMIQUES */
+
+interface DynamicAdminVacation {
+  type: VacationType
+  label: string
+  time: string | null
+}
+
+const dynamicAdminVacations = computed<DynamicAdminVacation[]>(() => {
+  const post = selectedNewPost.value
+
+  if (!post?.dynamic_config) return []
+
+  if (post.vacation_count === 2) {
+    return [
+      {
+        type: 'midi',
+        label: 'Vacation 1',
+        time: post.first_vacation_time,
+      },
+      {
+        type: 'soir',
+        label: 'Vacation 2',
+        time: post.second_vacation_time,
+      },
+    ]
+  }
+
+  if (post.vacation_count === 1) {
+    return [
+      {
+        type: 'jour',
+        label: 'Vacation',
+        time: post.first_vacation_time,
+      },
+    ]
+  }
+
+  return []
+})
+
+const dynamicAdminWorkingDay = computed(() => {
+  const post = selectedNewPost.value
+
+  if (!post?.dynamic_config) return true
+  if (!newWorkDate.value) return false
+
+  const day = new Date(
+    `${newWorkDate.value}T12:00:00Z`
+  ).getUTCDay()
+
+  return (post.working_days ?? []).includes(day)
+})
 
 const effectiveRate = (
 
@@ -2717,6 +2835,7 @@ const effectiveRate = (
 }
 
 const isPortSaintLouisPost = (post: Post | null | undefined) =>
+  !post?.dynamic_config &&
   post?.site_name === 'Port-Saint-Louis'
 
 const portSaintLouisAmountForDate = (date: string) => {
@@ -2725,6 +2844,20 @@ const portSaintLouisAmountForDate = (date: string) => {
 }
 
 const punchDurationLabel = (punch: Punch) => {
+  if (punch.post.dynamic_config) {
+    if (punch.vacation_type === 'midi') {
+      return 'Vacation 1'
+    }
+
+    if (punch.vacation_type === 'soir') {
+      return 'Vacation 2'
+    }
+
+    if (punch.vacation_type === 'jour') {
+      return 'Vacation'
+    }
+  }
+
   if (isPortSaintLouisPost(punch.post)) return 'Vacation ménage'
   return vacationLabel(punch.vacation_type)
 }
@@ -2906,6 +3039,16 @@ const onNewPostChange = () => {
 
   }
 
+  if (selectedNewPost.value.dynamic_config) {
+    newVacationType.value =
+      selectedNewPost.value.vacation_count === 1
+        ? 'jour'
+        : ''
+
+    return
+  }
+
+
 
   if (
 
@@ -3012,7 +3155,32 @@ const addVacation = async () => {
   let scheduledTime: string | null = null
 
 
-  if (post.service_type === 'security') {
+  if (post.dynamic_config) {
+
+    if (!post.active) {
+      addVacationError.value = 'Ce site est désactivé.'
+      return
+    }
+
+    if (!dynamicAdminWorkingDay.value) {
+      addVacationError.value =
+        'Aucune vacation prévue pour cette date.'
+      return
+    }
+
+    const vacation = dynamicAdminVacations.value.find(
+      item => item.type === newVacationType.value
+    )
+
+    if (!vacation?.time) {
+      addVacationError.value =
+        'Sélectionnez une vacation valide.'
+      return
+    }
+
+    scheduledTime = vacation.time
+
+  } else if (post.service_type === 'security') {
 
 
     if (newVacationType.value === 'midi') {
@@ -3054,6 +3222,7 @@ const addVacation = async () => {
   if (
 
 
+    !post.dynamic_config &&
     post.service_type === 'cleaning' &&
 
 
@@ -3087,7 +3256,35 @@ const addVacation = async () => {
   }
 
 
+  if (addingVacation.value) return
+
   addingVacation.value = true
+
+  if (post.dynamic_config) {
+    const { data: existing, error: checkError } =
+      await supabase
+        .from('punches')
+        .select('id')
+        .eq('employee_id', newEmployeeId.value)
+        .eq('post_id', newPostId.value)
+        .eq('work_date', newWorkDate.value)
+        .eq('vacation_type', newVacationType.value)
+        .limit(1)
+
+    if (checkError) {
+      addingVacation.value = false
+      addVacationError.value =
+        'Impossible de vérifier les pointages existants.'
+      return
+    }
+
+    if (existing?.length) {
+      addingVacation.value = false
+      addVacationError.value =
+        'Cette vacation existe déjà pour cet employé, ce poste et cette date.'
+      return
+    }
+  }
 
 
   const { error } =
@@ -3333,7 +3530,14 @@ const loadData = async () => {
         site_name,
 
 
-        base_rate
+        base_rate,
+          active,
+          dynamic_config,
+          working_days,
+          vacation_count,
+          first_vacation_time,
+          second_vacation_time,
+          closing_time
 
 
       `)
@@ -3438,7 +3642,14 @@ const loadData = async () => {
           site_name,
 
 
-          base_rate
+          base_rate,
+          active,
+          dynamic_config,
+          working_days,
+          vacation_count,
+          first_vacation_time,
+          second_vacation_time,
+          closing_time
 
 
         )
@@ -3762,7 +3973,14 @@ const loadData = async () => {
           site_name,
 
 
-          base_rate
+          base_rate,
+          active,
+          dynamic_config,
+          working_days,
+          vacation_count,
+          first_vacation_time,
+          second_vacation_time,
+          closing_time
 
 
         )
