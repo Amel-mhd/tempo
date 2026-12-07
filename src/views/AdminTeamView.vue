@@ -180,7 +180,56 @@
       </div>
     </section>
 
+    
+    <section class="form-card">
+      <div class="form-header">
+        <div>
+          <p class="small-eyebrow">Administration</p>
+          <h2>Gestion des sites</h2>
+        </div>
+      </div>
+
+      <p v-if="managedSites.length === 0">
+        Aucun nouveau site créé.
+      </p>
+
+      <div
+        v-for="site in managedSites"
+        :key="site.id"
+        class="managed-site-row"
+      >
+        <div>
+          <strong>{{ site.site_name }}</strong>
+          <p>
+            {{ site.service_type === 'cleaning' ? 'Ménage' : 'Sécurité' }}
+            · {{ Number(site.base_rate).toFixed(2) }} €
+          </p>
+          <span
+            class="managed-site-status"
+            :class="{ inactive: !site.active }"
+          >
+            {{ site.active ? 'Actif' : 'Désactivé' }}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          class="managed-site-button"
+          :class="{ deactivate: site.active }"
+          :disabled="changingSite !== ''"
+          @click="toggleSiteStatus(site)"
+        >
+          {{ site.active ? 'Désactiver' : 'Réactiver' }}
+        </button>
+      </div>
+
+      <p v-if="manageSiteError" class="error-message">
+        {{ manageSiteError }}
+      </p>
+    </section>
+
     <!-- FORMULAIRE AJOUT -->
+    
     
 
     <section
@@ -1089,6 +1138,60 @@ const employees = ref<Employee[]>([])
 
 const posts = ref<Post[]>([])
 
+const managedSites = ref<Post[]>([])
+const changingSite = ref('')
+const manageSiteError = ref('')
+
+const loadManagedSites = async () => {
+  const { data, error } = await supabase
+    .from('posts')
+    .select('*')
+    .eq('dynamic_config', true)
+    .order('site_name')
+
+  if (error) {
+    manageSiteError.value = 'Impossible de charger les sites.'
+    return
+  }
+
+  managedSites.value = (data ?? []) as Post[]
+}
+
+const toggleSiteStatus = async (site: Post) => {
+  if (!site.dynamic_config || changingSite.value) return
+
+  const action = site.active ? 'désactiver' : 'réactiver'
+
+  if (!window.confirm(
+    `Voulez-vous ${action} le site ${site.site_name} ? Les anciens pointages seront conservés.`
+  )) return
+
+  changingSite.value = site.id
+  manageSiteError.value = ''
+
+  try {
+    const { data, error } = await supabase
+      .from('posts')
+      .update({ active: !site.active })
+      .eq('id', site.id)
+      .eq('dynamic_config', true)
+      .select('id')
+      .single()
+
+    if (error || !data) throw error
+
+    await loadPosts()
+    await loadEmployees()
+  } catch (error) {
+    console.error(error)
+    manageSiteError.value =
+      'Impossible de modifier le statut du site.'
+  } finally {
+    changingSite.value = ''
+  }
+}
+
+
 const loading = ref(true)
 
 const saving = ref(false)
@@ -1223,6 +1326,8 @@ const formatMoney = (
 ========================= */
 
 const loadPosts = async () => {
+  await loadManagedSites()
+
 
   const {
 
@@ -3486,4 +3591,60 @@ const addSite = async () => {
   color: white;
 }
 
+
+.managed-site-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 0;
+  border-bottom: 1px solid #e8e2dc;
+}
+
+.managed-site-row strong {
+  color: #17372f;
+}
+
+.managed-site-row p {
+  margin: 5px 0;
+  font-size: 13px;
+  color: #777;
+}
+
+.managed-site-status {
+  display: inline-block;
+  background: #e5f1e8;
+  color: #28643c;
+  padding: 5px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+}
+
+.managed-site-status.inactive {
+  background: #eee;
+  color: #777;
+}
+
+.managed-site-button {
+  background: #17372f;
+  color: white;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.managed-site-button.deactivate {
+  background: #fce8e8;
+  color: #a52b2b;
+}
+
+.managed-site-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 </style>
+
